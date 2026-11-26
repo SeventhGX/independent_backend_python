@@ -50,11 +50,7 @@ class DeepSeekCrawlerError(Exception):
         self.status_code = status_code
 
 
-class DeepSeekCrawler:
-    """使用独立工具 Key 搜索和抓取，使用模型 Key 规划搜索和提取文章。"""
-
-    def __init__(self, system_prompt: str | None = None, **kwargs):
-        self.system_prompt = system_prompt
+class DeepSeekTools:
 
     def _check_keys(self):
         if not settings.DEEPSEEK_API_KEY or not settings.DEEPSEEK_SEARCH_KEY:
@@ -79,6 +75,38 @@ class DeepSeekCrawler:
             )
             response.raise_for_status()
             return response.json()
+
+    async def _fetch_page(self, url: str) -> FetchedPage:
+        self._check_keys()
+        self._validate_url(url)
+        page = FetchedPage.model_validate(await self._tool_request("fetch", {"url": url}))
+        if not page.content.strip():
+            raise DeepSeekCrawlerError("empty_content", "网页未返回可提取的正文。")
+        return page
+
+    def _validate_url(self, url: str):
+        try:
+            parsed = urlsplit(url)
+            valid = (
+                len(url) <= 8192
+                and not any(character.isspace() for character in url)
+                and parsed.scheme in {"http", "https"}
+                and parsed.hostname
+                and parsed.username is None
+                and parsed.password is None
+            )
+            parsed.port
+        except ValueError:
+            valid = False
+        if not valid:
+            raise DeepSeekCrawlerError("invalid_input", "请输入有效的 HTTP/HTTPS URL，不能包含用户名或密码。")
+
+
+class DeepSeekCrawler(DeepSeekTools):
+    """使用独立工具 Key 搜索和抓取，使用模型 Key 规划搜索和提取文章。"""
+
+    def __init__(self, system_prompt: str | None = None, **kwargs):
+        self.system_prompt = system_prompt
 
     def _event(self, event_type: str, **payload):
         event = {"type": event_type, "provider": "deepseek", **payload}
@@ -181,23 +209,6 @@ class DeepSeekCrawler:
             yield self._error_event(error)
         yield "data: [DONE]\n\n"
 
-    def _validate_url(self, url: str):
-        try:
-            parsed = urlsplit(url)
-            valid = (
-                len(url) <= 8192
-                and not any(character.isspace() for character in url)
-                and parsed.scheme in {"http", "https"}
-                and parsed.hostname
-                and parsed.username is None
-                and parsed.password is None
-            )
-            parsed.port
-        except ValueError:
-            valid = False
-        if not valid:
-            raise DeepSeekCrawlerError("invalid_input", "请输入有效的 HTTP/HTTPS URL，不能包含用户名或密码。")
-
     async def _extract_article(self, url: str, page: FetchedPage) -> dict:
         truncated = len(page.content) > MAX_ANALYSIS_CHARACTERS
         source = {
@@ -233,14 +244,6 @@ class DeepSeekCrawler:
             article["publish_time"] = metadata.publish_time.isoformat(sep=" ")
         article.update(content=page.content, url=url)
         return article
-
-    async def _fetch_page(self, url: str) -> FetchedPage:
-        self._check_keys()
-        self._validate_url(url)
-        page = FetchedPage.model_validate(await self._tool_request("fetch", {"url": url}))
-        if not page.content.strip():
-            raise DeepSeekCrawlerError("empty_content", "网页未返回可提取的正文。")
-        return page
 
     async def craw_stream_generator(self, url: str):
         try:

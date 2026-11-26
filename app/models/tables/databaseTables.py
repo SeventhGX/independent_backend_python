@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import CheckConstraint, Column, Index, LargeBinary, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, Column, Index, LargeBinary, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -23,6 +23,18 @@ class Article(SQLModel, table=True):
     content: str | None = None
     mail_date: date | None = None
     real_mail_date: date | None = None
+
+
+class Search_Record(SQLModel, table=True):
+    __table_args__ = (Index("ix_search_record_history", "user_id", "favorite", "create_time"),)
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    user_id: uuid.UUID
+    question: str
+    favorite: bool = False
+    create_time: datetime = Field(default_factory=datetime.now)
+    search_data: dict = Field(sa_column=Column(JSON, nullable=False))
+    selected_summary: dict | None = Field(default=None, sa_column=Column(JSON))
 
 
 class Search_Prompt_Template(SQLModel, table=True):

@@ -20,6 +20,7 @@ from app.api.knowledge.v1 import router as knowledge_router
 from app.api.knowledge.v2 import router as knowledge_router_v2
 from app.api.metadata.v1 import router as metadata_router
 from app.api.recipient.v1 import router as recipient_router
+from app.api.search.v1 import router as search_router
 from app.api.system.systemApi import router as system_router
 from app.utils.log import logger
 
@@ -194,7 +195,7 @@ class LogMiddleware(BaseHTTPMiddleware):
         body = await request.body()
 
         # 健康检查和用户信息接口不进行日志记录，避免日志过大
-        if request.url.path in ["/health", "/system/users/me"]:
+        if request.url.path in ["/health", "/system/users/me"] or request.url.path.startswith("/search/v1/"):
             return await call_next(request)
 
         logger.info(
@@ -261,6 +262,7 @@ async def health_check():
 app.include_router(system_router, tags=["system"])
 app.include_router(article_router, tags=["articles"])
 app.include_router(recipient_router, tags=["recipients"])
+app.include_router(search_router, tags=["search"])
 app.include_router(ai_router, tags=["ai"])
 app.include_router(ai_router_v2, tags=["ai_v2"])
 app.include_router(knowledge_router, tags=["knowledge"])
