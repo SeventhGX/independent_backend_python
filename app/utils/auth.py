@@ -9,7 +9,7 @@ from jwt.exceptions import InvalidTokenError
 from pwdlib import PasswordHash
 
 from app.models.system import TokenData
-from app.models.tables.databaseTables import Sys_User
+from app.models.tables.databaseTables import DEFAULT_ADMIN_USER_CODE, Sys_User
 from app.repositories import systemRepo
 from app.utils.config import settings
 
@@ -78,6 +78,9 @@ def authenticate_user(user_: str, password: str):
         return False
     if not verify_password(password, user.password):
         return False
+    canonical_user = systemRepo.select_by_user_code(user.user_code)
+    if canonical_user is None or canonical_user.id != user.id:
+        return False
     return user
 
 
@@ -108,19 +111,19 @@ async def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]):
     )
     try:
         payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-        username: str | None = payload.get("sub")
+        user_code: str | None = payload.get("sub")
         jti: str | None = payload.get("jti")
-        if username is None or jti is None:
+        if user_code is None or jti is None:
             # jti 缺失说明是旧格式 token，强制重新登录
             raise credentials_exception
         # 检查 token 是否已被主动注销
         if is_token_revoked(jti):
             raise credentials_exception
-        token_data = TokenData(username=username)
+        token_data = TokenData(user_code=user_code)
     except InvalidTokenError:
         raise credentials_exception
 
-    user = systemRepo.select_by_user(token_data.username)
+    user = systemRepo.select_by_user_code(token_data.user_code)
     if user is None:
         raise credentials_exception
     return user
@@ -144,3 +147,12 @@ async def get_current_active_user(current_user: CurrentUserDep):
 
 UserDep = Annotated[Sys_User, Depends(get_current_active_user)]
 TokenDep = Annotated[tuple[Sys_User, str], Depends(get_current_user_with_token)]
+
+
+def is_system_admin(user: Sys_User) -> bool:
+    return user.id == settings.SYSTEM_ADMIN_USER_ID and user.user_code == DEFAULT_ADMIN_USER_CODE
+
+
+def require_system_admin(current_user: UserDep) -> None:
+    if not is_system_admin(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅系统管理员可访问")

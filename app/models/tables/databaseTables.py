@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 DEFAULT_ADMIN_USER_CODE = "00000000"
+SYS_USER_CODE_UNIQUE_INDEX = "uq_sys_user_user_code"
 
 
 class Article(SQLModel, table=True):
@@ -65,6 +66,8 @@ class Sys_User(SQLModel, table=True):
     系统用户
     """
 
+    __table_args__ = (Index(SYS_USER_CODE_UNIQUE_INDEX, "user_code", unique=True),)
+
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     user_code: str
     user_name: str
@@ -74,6 +77,11 @@ class Sys_User(SQLModel, table=True):
     last_login_time: datetime | None = None
     last_login_ip: str | None = None
     del_flag: bool = False
+
+
+class Sys_User_Permission(SQLModel, table=True):
+    user_id: uuid.UUID = Field(primary_key=True, foreign_key="sys_user.id", ondelete="CASCADE")
+    permission_keys: list[str] = Field(sa_column=Column(JSON, nullable=False))
 
 
 class Chat_Session(SQLModel, table=True):

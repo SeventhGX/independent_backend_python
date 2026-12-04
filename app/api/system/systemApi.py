@@ -5,13 +5,25 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.models.system import NewUserBody, Token, UserInfo
+from app.models.system import (
+    EffectiveUserPermissions,
+    NewUserBody,
+    PermissionPage,
+    ReplaceUserPermissions,
+    Token,
+    UserInfo,
+    UserPermissionGrants,
+)
+from app.models.tables.databaseTables import Sys_User
 from app.repositories import systemRepo
+from app.services import systemServ
 from app.utils.auth import (
     TokenDep,
     UserDep,
     authenticate_user,
     create_access_token,
+    is_system_admin,
+    require_system_admin,
     revoke_token,
 )
 from app.utils.config import settings
@@ -62,6 +74,70 @@ async def read_users_me(current_user: UserDep):
         phone=current_user.phone,
         del_flag=current_user.del_flag,
     )
+
+
+# ---------------------------------------------------------------------------
+# 前端功能权限
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/permission-catalog",
+    response_model=dict[str, PermissionPage],
+    dependencies=[Depends(require_system_admin)],
+    summary="获取前端功能权限目录",
+)
+def read_permission_catalog():
+    return systemServ.PERMISSION_CATALOG
+
+
+@router.get(
+    "/users/me/permissions",
+    response_model=EffectiveUserPermissions,
+    summary="获取当前用户的生效前端权限",
+)
+def read_my_permissions(current_user: UserDep):
+    return systemServ.get_effective_user_permissions(current_user)
+
+
+def get_permission_target(user_code: str) -> Sys_User:
+    user = systemRepo.select_by_user_code(user_code)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到唯一的用户编号")
+    return user
+
+
+@router.get(
+    "/user-permissions",
+    response_model=UserPermissionGrants,
+    dependencies=[Depends(require_system_admin)],
+    summary="按用户编号查询前端授权",
+)
+def read_user_permissions(user_code: str):
+    return systemServ.get_user_permission_grants(get_permission_target(user_code))
+
+
+@router.put(
+    "/user-permissions",
+    response_model=UserPermissionGrants,
+    dependencies=[Depends(require_system_admin)],
+    summary="按用户编号全量替换前端授权",
+)
+def replace_user_permissions(user_code: str, body: ReplaceUserPermissions):
+    user = get_permission_target(user_code)
+    if is_system_admin(user):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="管理员权限不可修改")
+    requested_keys = set(body.permission_keys)
+    unknown_keys = requested_keys - systemServ.PERMISSION_KEYS
+    if unknown_keys:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"未知权限键：{', '.join(sorted(unknown_keys))}",
+        )
+    permission_keys = sorted(requested_keys)
+    if not systemRepo.replace_user_permission_keys(user.id, permission_keys):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
+    return UserPermissionGrants(mode="custom", permission_keys=permission_keys)
 
 
 # ---------------------------------------------------------------------------

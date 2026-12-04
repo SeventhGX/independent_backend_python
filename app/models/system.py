@@ -1,4 +1,6 @@
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
 
 
 class NewUserBody(BaseModel):
@@ -25,4 +27,35 @@ class Token(BaseModel):
 
 
 class TokenData(BaseModel):
-    username: str
+    user_code: str
+
+
+class PermissionItem(BaseModel):
+    key: str
+    label: str
+    granted_by_default: bool = False
+
+
+class PermissionPage(PermissionItem):
+    controls: dict[str, PermissionItem]
+
+
+class ReplaceUserPermissions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    permission_keys: list[str]
+
+
+class UserPermissionGrants(BaseModel):
+    mode: Literal["default", "custom", "administrator"]
+    permission_keys: list[str]
+
+
+class EffectivePagePermissions(BaseModel):
+    visible: bool
+    controls: dict[str, bool]
+
+
+class EffectiveUserPermissions(BaseModel):
+    is_admin: bool
+    pages: dict[str, EffectivePagePermissions]
