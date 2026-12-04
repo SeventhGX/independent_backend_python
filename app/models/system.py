@@ -11,14 +11,17 @@ class NewUserBody(BaseModel):
     phone: str | None = None
 
 
-class UserInfo(BaseModel):
-    """对外暴露的用户信息（不含密码哈希）"""
-
+class UserListItem(BaseModel):
     user_code: str
     user_name: str
+    del_flag: bool = False
+
+
+class UserInfo(UserListItem):
+    """对外暴露的用户信息（不含密码哈希）"""
+
     email: str | None = None
     phone: str | None = None
-    del_flag: bool = False
 
 
 class Token(BaseModel):
@@ -38,6 +41,7 @@ class PermissionItem(BaseModel):
 
 class PermissionPage(PermissionItem):
     controls: dict[str, PermissionItem]
+    admin_only: bool = False
 
 
 class ReplaceUserPermissions(BaseModel):

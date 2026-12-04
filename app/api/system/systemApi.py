@@ -12,6 +12,7 @@ from app.models.system import (
     ReplaceUserPermissions,
     Token,
     UserInfo,
+    UserListItem,
     UserPermissionGrants,
 )
 from app.models.tables.databaseTables import Sys_User
@@ -128,11 +129,11 @@ def replace_user_permissions(user_code: str, body: ReplaceUserPermissions):
     if is_system_admin(user):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="管理员权限不可修改")
     requested_keys = set(body.permission_keys)
-    unknown_keys = requested_keys - systemServ.PERMISSION_KEYS
-    if unknown_keys:
+    invalid_keys = requested_keys - systemServ.GRANTABLE_PERMISSION_KEYS
+    if invalid_keys:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"未知权限键：{', '.join(sorted(unknown_keys))}",
+            detail=f"未知或不可分配的权限键：{', '.join(sorted(invalid_keys))}",
         )
     permission_keys = sorted(requested_keys)
     if not systemRepo.replace_user_permission_keys(user.id, permission_keys):
@@ -166,8 +167,13 @@ async def logout(user_and_token: TokenDep):
 
 
 # ---------------------------------------------------------------------------
-# 注册新用户（按需保留，生产环境建议增加管理员权限校验）
+# 用户列表与注册（无需登录）
 # ---------------------------------------------------------------------------
+
+
+@router.get("/users", response_model=list[UserListItem], summary="获取所有用户的基本信息")
+def list_users() -> list[UserListItem]:
+    return systemRepo.list_users()
 
 
 @router.post("/users/register", response_model=UserInfo, summary="注册新用户")

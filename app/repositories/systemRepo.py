@@ -5,7 +5,7 @@ from pwdlib import PasswordHash
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, or_, select
 
-from app.models.system import NewUserBody
+from app.models.system import NewUserBody, UserListItem
 from app.models.tables.databaseTables import (
     DEFAULT_ADMIN_USER_CODE,
     SYS_USER_CODE_UNIQUE_INDEX,
@@ -59,6 +59,18 @@ def select_by_user_code(user_code: str) -> Sys_User | None:
     with Session(engine) as session:
         users = session.exec(select(Sys_User).where(Sys_User.user_code == user_code).limit(2)).all()
         return users[0] if len(users) == 1 else None
+
+
+def list_users() -> list[UserListItem]:
+    with Session(engine) as session:
+        rows = session.exec(
+            select(Sys_User.user_code, Sys_User.user_name, Sys_User.del_flag)
+            .order_by(Sys_User.user_code)
+        )
+        return [
+            UserListItem(user_code=user_code, user_name=user_name, del_flag=del_flag)
+            for user_code, user_name, del_flag in rows
+        ]
 
 
 def select_user_permission_keys(user_id: UUID) -> list[str] | None:

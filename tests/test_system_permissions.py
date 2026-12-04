@@ -89,6 +89,16 @@ class SystemPermissionTests(unittest.TestCase):
         catalog = self.client.get(self.catalog, headers=self.admin)
         self.assertEqual(catalog.status_code, 200, catalog.text)
         pages = catalog.json()
+        self.assertEqual(
+            pages.pop("admin"),
+            {
+                "key": "admin.view",
+                "label": "管理后台",
+                "granted_by_default": False,
+                "admin_only": True,
+                "controls": {},
+            },
+        )
         self.assertEqual({name: page["label"] for name, page in pages.items()}, HOME_ENTRIES)
         for name, page in pages.items():
             with self.subTest(page=name):
@@ -117,6 +127,7 @@ class SystemPermissionTests(unittest.TestCase):
                 response = self.client.get(self.mine, headers=self.admin)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertFalse(response.json()["is_admin"])
+                self.assertFalse(response.json()["pages"]["admin"]["visible"])
 
     def test_grant_management_accepts_slash_and_empty_user_codes(self):
         endpoint = "/system/user-permissions"
@@ -148,8 +159,10 @@ class SystemPermissionTests(unittest.TestCase):
         )
         defaults = self.client.get(self.mine, headers=self.worker).json()
         self.assertFalse(defaults["is_admin"])
-        self.assertEqual(set(defaults["pages"]), set(HOME_ENTRIES))
-        self.assertTrue(all(page["visible"] for page in defaults["pages"].values()))
+        self.assertEqual(set(defaults["pages"]), {*HOME_ENTRIES, "admin"})
+        self.assertEqual(
+            {name for name, page in defaults["pages"].items() if page["visible"]}, set(HOME_ENTRIES)
+        )
         self.assertTrue(defaults["pages"]["knowledge"]["controls"]["upload"])
 
         for keys in (
@@ -186,15 +199,36 @@ class SystemPermissionTests(unittest.TestCase):
         admin_target = f"/system/user-permissions?user_code={DEFAULT_ADMIN_USER_CODE}"
         result = self.client.put(admin_target, headers=self.admin, json={"permission_keys": []})
         self.assertEqual(result.status_code, 409)
-        self.assertEqual(self.client.get(admin_target, headers=self.admin).json()["mode"], "administrator")
+        admin_grants = self.client.get(admin_target, headers=self.admin).json()
+        self.assertEqual(admin_grants["mode"], "administrator")
+        self.assertIn("admin.view", admin_grants["permission_keys"])
         admin_permissions = self.client.get(self.mine, headers=self.admin).json()
         self.assertTrue(admin_permissions["is_admin"])
-        self.assertEqual(set(admin_permissions["pages"]), set(HOME_ENTRIES))
+        self.assertEqual(set(admin_permissions["pages"]), {*HOME_ENTRIES, "admin"})
         self.assertTrue(all(page["visible"] for page in admin_permissions["pages"].values()))
         self.assertTrue(admin_permissions["pages"]["knowledge"]["controls"]["upload"])
         self.assertEqual(
             self.client.get("/system/user-permissions?user_code=missing", headers=self.admin).status_code, 404
         )
+
+    def test_admin_page_cannot_be_granted_to_another_user(self):
+        response = self.client.put(
+            self.target, headers=self.admin, json={"permission_keys": ["admin.view"]}
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("admin.view", response.json()["detail"])
+        self.assertEqual(self.client.get(self.target, headers=self.admin).json()["mode"], "default")
+
+        worker = systemRepo.select_by_user_code("worker")
+        assert worker is not None
+        self.assertTrue(
+            systemRepo.replace_user_permission_keys(worker.id, ["admin.view", "chat.view"])
+        )
+        grants = self.client.get(self.target, headers=self.admin).json()
+        self.assertEqual(grants, {"mode": "custom", "permission_keys": ["chat.view"]})
+        permissions = self.client.get(self.mine, headers=self.worker).json()
+        self.assertEqual(permissions["pages"]["admin"], {"visible": False, "controls": {}})
+        self.assertTrue(permissions["pages"]["chat"]["visible"])
 
     def test_token_subject_uses_only_user_code_while_login_accepts_user_name(self):
         password = "test-password"
@@ -228,6 +262,32 @@ class SystemPermissionTests(unittest.TestCase):
         )
         self.assertEqual(result.status_code, 400)
         self.assertEqual(result.json()["detail"], "该用户编号由系统保留")
+
+    def test_public_user_list_includes_registered_and_disabled_users_without_private_fields(self):
+        registered = self.client.post(
+            "/system/users/register",
+            json={
+                "user_code": "new",
+                "user_name": "新成员",
+                "password": "test-password",
+                "email": "new@example.test",
+                "phone": "123456",
+            },
+        )
+        self.assertEqual(registered.status_code, 200, registered.text)
+        self.assertEqual(registered.json()["email"], "new@example.test")
+        self.assertNotIn("password", registered.json())
+
+        response = self.client.get("/system/users")
+        self.assertEqual(response.status_code, 200, response.text)
+        users = response.json()
+        self.assertEqual(
+            [user["user_code"] for user in users], [DEFAULT_ADMIN_USER_CODE, "disabled", "new", "worker"]
+        )
+        for user in users:
+            self.assertEqual(set(user), {"user_code", "user_name", "del_flag"})
+        self.assertTrue(users[1]["del_flag"])
+        self.assertEqual(users[2], {"user_code": "new", "user_name": "新成员", "del_flag": False})
 
     def test_duplicate_user_code_is_rejected_by_database_and_registration_api(self):
         with Session(self.engine) as session:

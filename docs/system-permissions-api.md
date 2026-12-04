@@ -1,6 +1,6 @@
 # 前端功能权限接口
 
-这套接口只控制前端的菜单、路由和控件，不改变现有业务 API 的访问规则。所有接口均需携带 `Authorization: Bearer <access_token>`；管理接口只允许系统内置管理员调用。
+这套接口用于前端的菜单、路由、控件和人员权限配置，不改变现有业务 API 的访问规则。除用户列表和注册外，以下接口均需携带 `Authorization: Bearer <access_token>`；权限管理接口只允许系统内置管理员调用。
 
 | 方法 | 路径 | 调用者 | 作用 |
 | --- | --- | --- | --- |
@@ -8,8 +8,50 @@
 | `GET` | `/system/user-permissions?user_code=...` | 管理员 | 读取指定用户的授权，用于回显 |
 | `PUT` | `/system/user-permissions?user_code=...` | 管理员 | 全量替换指定用户的授权 |
 | `GET` | `/system/users/me/permissions` | 已登录用户 | 获取自己的生效权限 |
+| `GET` | `/system/users` | 无需登录 | 获取人员列表 |
+| `POST` | `/system/users/register` | 无需登录 | 注册新用户 |
 
 `user_code` 是必填查询参数，传用户编号而不是用户名或数据库 UUID。请使用客户端的查询参数编码，例如含 `/` 的编号 `team/42` 可传 `?user_code=team%2F42`，已有空编号可传 `?user_code=`。登录用户可以通过现有的 `GET /system/users/me` 查看自己的编号。
+
+## 人员列表和注册
+
+进入 `/admin` 后调用 `GET /system/users` 加载人员。选中人员后，使用其 `user_code` 调用权限查询和保存接口；注册成功后可刷新列表。人员列表和注册无需 Token，但**不授予管理权限**。任何能访问 API 的人都能查看基础账号目录和尝试注册；生产环境建议通过网络访问策略限制这两个端点的可达范围。
+
+### 获取所有用户
+
+`GET /system/users` 不带参数。成功返回 `200`，响应为按 `user_code` 升序排列的数组，包含停用账号（`del_flag: true`）；没有用户时返回 `[]`。只返回编号、用户名和停用状态，不包含邮箱、手机号、密码、内部 UUID 或授权记录。
+
+```json
+[
+  {"user_code": "worker", "user_name": "成员示例", "del_flag": false}
+]
+```
+
+### 注册新用户
+
+`POST /system/users/register` 接收 JSON。`user_code`、`user_name`、`password` 必填；`email`、`phone` 可省略。
+
+```json
+{
+  "user_code": "worker",
+  "user_name": "成员示例",
+  "password": "<初始密码>"
+}
+```
+
+成功返回 `200`：
+
+```json
+{
+  "user_code": "worker",
+  "user_name": "成员示例",
+  "del_flag": false,
+  "email": null,
+  "phone": null
+}
+```
+
+响应不含密码或 Token。编号重复或为系统保留编号时返回 `400`，请求体不符合要求时返回 `422`。注册后的普通用户使用默认前端权限，管理员可再为其设置自定义授权。
 
 ## 只读目录
 
@@ -21,6 +63,7 @@
     "key": "knowledge.view",
     "label": "知识库",
     "granted_by_default": true,
+    "admin_only": false,
     "controls": {
       "upload": {
         "key": "knowledge.upload",
@@ -32,7 +75,7 @@
 }
 ```
 
-上面只展示了知识库一项。目录包含主页的 9 个应用入口，页面标识与前端路径去掉前导 `/` 后一致：
+上面只展示了知识库一项。目录包含主页的 9 个应用入口和管理后台，页面标识与前端路径去掉前导 `/` 后一致：
 
 | 前端路径 | 应用入口 | 页面权限键 |
 | --- | --- | --- |
@@ -45,8 +88,9 @@
 | `/mail` | 发送邮件 | `mail.view` |
 | `/demo` | 机器学习演示 | `demo.view` |
 | `/knowledge-prototype` | 知识库原型 | `knowledge-prototype.view` |
+| `/admin` | 管理后台 | `admin.view`（管理员专属） |
 
-这 9 个入口及知识库上传按钮对尚未配置授权的普通用户保持开放。后续新增项目默认不开放，除非代码显式设置 `granted_by_default`；显式授权过的用户不会自动继承新的默认项。
+主页的 9 个入口及知识库上传按钮对尚未配置授权的普通用户保持开放。后续新增项目默认不开放，除非代码显式设置 `granted_by_default`；显式授权过的用户不会自动继承新的默认项。标记为 `admin_only: true` 的页面不出现在普通用户的可分配权限中；管理界面应将其标为只读或不展示。
 
 ## 管理用户授权
 
@@ -66,11 +110,11 @@
 - `custom`：管理员已保存的授权。`{"permission_keys":[]}` 表示显式清空，不会恢复默认授权。
 - `administrator`：部署时确认并绑定的内置管理员拥有目录中的全部权限，不可编辑。未配置管理员 UUID 时，任何账号都不能调用管理接口。
 
-未登录返回 `401`，停用账号或普通用户调用管理接口返回 `403`，无法按用户编号唯一找到目标时返回 `404`，尝试修改内置管理员权限返回 `409`，未知权限键返回 `422`。
+未登录返回 `401`，停用账号或普通用户调用管理接口返回 `403`，无法按用户编号唯一找到目标时返回 `404`，尝试修改内置管理员权限返回 `409`，未知或不可分配的权限键（如 `admin.view`）返回 `422`。
 
 ## 获取生效权限
 
-`GET /system/users/me/permissions` 返回目录中所有页面的生效权限，以下仅展示 `knowledge` 项：
+`GET /system/users/me/permissions` 返回目录中所有页面的生效权限，以下仅展示普通用户的 `knowledge` 和 `admin` 项：
 
 ```json
 {
@@ -79,12 +123,16 @@
     "knowledge": {
       "visible": true,
       "controls": {"upload": false}
+    },
+    "admin": {
+      "visible": false,
+      "controls": {}
     }
   }
 }
 ```
 
-前端对已接入的菜单和路由检查 `visible`，对控件检查对应的布尔值。页面关闭时，即使授权中包含页内控件的键，该控件仍为 `false`。已接入的页面或控件缺项时按关闭处理，未接入的页面不受影响。管理入口可根据 `is_admin` 显示。授权更新后前端重新请求此接口即可生效，无需重新登录。
+前端对已接入的菜单和路由检查 `visible`，对控件检查对应的布尔值。页面关闭时，即使授权中包含页内控件的键，该控件仍为 `false`。已接入的页面或控件缺项时按关闭处理，未接入的页面不受影响。`pages.admin.visible` 仅由后端的管理员身份校验决定，不需要创建管理员授权记录。前端应在管理入口和 `/admin` 路由都检查该字段，直接输入地址时也不应进入。授权更新后前端重新请求此接口即可生效，无需重新登录。
 
 ## 部署
 

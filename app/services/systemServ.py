@@ -42,33 +42,40 @@ PERMISSION_CATALOG: dict[str, PermissionPage] = {
     "knowledge-prototype": PermissionPage(
         key="knowledge-prototype.view", label="知识库原型", granted_by_default=True, controls={}
     ),
+    "admin": PermissionPage(key="admin.view", label="管理后台", admin_only=True, controls={}),
 }
 
 _ITEMS = tuple(
-    item for page in PERMISSION_CATALOG.values() for item in (page, *page.controls.values())
+    (item, page.admin_only)
+    for page in PERMISSION_CATALOG.values()
+    for item in (page, *page.controls.values())
 )
-PERMISSION_KEYS = frozenset(item.key for item in _ITEMS)
-_DEFAULT_KEYS = frozenset(item.key for item in _ITEMS if item.granted_by_default)
+_ALL_KEYS = frozenset(item.key for item, _ in _ITEMS)
+GRANTABLE_PERMISSION_KEYS = frozenset(item.key for item, admin_only in _ITEMS if not admin_only)
+_DEFAULT_KEYS = frozenset(
+    item.key for item, admin_only in _ITEMS if not admin_only and item.granted_by_default
+)
 
 
 def get_user_permission_grants(user: Sys_User) -> UserPermissionGrants:
     if is_system_admin(user):
-        return UserPermissionGrants(mode="administrator", permission_keys=sorted(PERMISSION_KEYS))
+        return UserPermissionGrants(mode="administrator", permission_keys=sorted(_ALL_KEYS))
     saved_keys = systemRepo.select_user_permission_keys(user.id)
     if saved_keys is None:
         return UserPermissionGrants(mode="default", permission_keys=sorted(_DEFAULT_KEYS))
     return UserPermissionGrants(
         mode="custom",
-        permission_keys=sorted(PERMISSION_KEYS.intersection(saved_keys)),
+        permission_keys=sorted(GRANTABLE_PERMISSION_KEYS.intersection(saved_keys)),
     )
 
 
 def get_effective_user_permissions(user: Sys_User) -> EffectiveUserPermissions:
     grants = get_user_permission_grants(user)
+    is_admin = grants.mode == "administrator"
     keys = set(grants.permission_keys)
     pages: dict[str, EffectivePagePermissions] = {}
     for page_name, page in PERMISSION_CATALOG.items():
-        visible = page.key in keys
+        visible = is_admin if page.admin_only else page.key in keys
         pages[page_name] = EffectivePagePermissions(
             visible=visible,
             controls={
@@ -76,4 +83,4 @@ def get_effective_user_permissions(user: Sys_User) -> EffectiveUserPermissions:
                 for control_name, item in page.controls.items()
             },
         )
-    return EffectiveUserPermissions(is_admin=grants.mode == "administrator", pages=pages)
+    return EffectiveUserPermissions(is_admin=is_admin, pages=pages)
